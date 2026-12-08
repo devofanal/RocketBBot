@@ -2,140 +2,205 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>RocketBot</title>
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ракета</title>
 <style>
-:root{--sky:#1B2A49;--ink:#0E1526;--coral:#FF6B57;--mint:#7ED6C0;--sand:#F2E9DC}
-*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;background:var(--ink);color:var(--sand);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;touch-action:none}
-#app{display:flex;flex-direction:column;height:100%;max-width:480px;margin:0 auto}
-header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px}
-.pill{background:var(--sky);border-radius:999px;padding:8px 14px;font-weight:600}
+:root{--bg:#0c0e13;--panel:#141821;--line:#232a36;--text:#e8eaf0;--mute:#6f7889;--win:#5fc8a4;--lose:#e5584f;--big:#b7a3ff;--fire:#ff8a3d}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#hist{display:flex;gap:6px;padding:10px 12px;overflow:hidden;min-height:46px;border-bottom:1px solid var(--line);white-space:nowrap}
+.chip{flex:none;padding:5px 10px;border-radius:8px;background:var(--panel);font-size:13px;font-variant-numeric:tabular-nums;color:var(--mute)}
+.chip.z{color:var(--lose)}.chip.w{color:var(--win)}.chip.b{color:var(--big)}
 #stage{position:relative;flex:1;min-height:0}
-canvas{width:100%;height:100%;display:block;background:linear-gradient(var(--sky),#3A2E4F 70%,#7A3E4A)}
-#panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:rgba(14,21,38,.82)}
-#panel h1{margin:0;font-size:34px;line-height:1.1}
-#panel p{margin:0;opacity:.85;max-width:300px}
-button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:14px 22px;min-width:220px;cursor:pointer}
-.go{background:var(--coral);color:#fff}
-.buy{background:var(--mint);color:var(--ink)}
-button:focus-visible{outline:3px solid var(--sand);outline-offset:2px}
-button:disabled{opacity:.5}
-#msg{min-height:20px;font-size:14px;color:var(--mint)}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#hud{position:absolute;left:0;right:0;top:14px;text-align:center;pointer-events:none}
+#mult{font-size:clamp(44px,13vw,84px);font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+#msg{margin-top:4px;color:var(--mute);font-size:15px;min-height:20px}
+#bar{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line);align-items:stretch}
+#bal{flex:none;display:flex;flex-direction:column;justify-content:center;min-width:84px;font-size:12px;color:var(--mute)}
+#bal b{font-size:17px;color:var(--text);font-variant-numeric:tabular-nums}
+#bet{width:84px;flex:none;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:0 10px;font-size:16px}
+#go{flex:1;border:0;border-radius:10px;background:var(--text);color:var(--bg);font-size:16px;font-weight:600;padding:14px 8px}
+#go.cash{background:var(--win)}#go.off{opacity:.45}#go.cancel{background:var(--panel);color:var(--text);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--big);outline-offset:2px}
 </style>
 </head>
 <body>
-<div id="app">
-  <header>
-    <div class="pill">Монеты: <span id="coins">0</span></div>
-    <div class="pill">Попытки: <span id="tries">3</span></div>
-  </header>
-  <div id="stage">
-    <canvas id="c"></canvas>
-    <div id="panel">
-      <h1 id="title">Ракета</h1>
-      <p id="sub">Веди ракету пальцем и уворачивайся от астероидов. Чем дольше летишь, тем больше очков.</p>
-      <button class="go" id="play">Играть</button>
-      <button class="buy" id="buy">Купить монеты за ⭐</button>
-      <div id="msg"></div>
-    </div>
-  </div>
+<div id="hist" aria-label="История"></div>
+<div id="stage">
+  <canvas id="cv"></canvas>
+  <div id="hud"><div id="mult">0.00x</div><div id="msg"></div></div>
+</div>
+<div id="bar">
+  <div id="bal">Баланс<b id="balv">1000</b></div>
+  <input id="bet" type="number" inputmode="decimal" min="1" value="10" aria-label="Ставка">
+  <button id="go">Поставить</button>
 </div>
 <script>
-const tg = window.Telegram && Telegram.WebApp;
-if (tg) { tg.ready(); tg.expand(); }
+(()=>{
+const K=0.18, WAIT=10, $=id=>document.getElementById(id);
+const cv=$('cv'), ctx=cv.getContext('2d');
+let W=0,H=0,dpr=1;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);const r=cv.getBoundingClientRect();W=r.width;H=r.height;cv.width=W*dpr;cv.height=H*dpr}
+addEventListener('resize',resize);resize();
 
-/* ---- Состояние. Сейчас хранится в телефоне; на следующем шаге переедет на сервер. ---- */
-const FREE_TRIES = 3, COIN_COST = 10;
-const today = new Date().toISOString().slice(0,10);
-let st = { coins:0, free:FREE_TRIES, day:today, best:0 };
-try { const s = JSON.parse(localStorage.getItem('rocket')); if (s) st = s; } catch(e){}
-if (st.day !== today) { st.day = today; st.free = FREE_TRIES; }
-const save = () => { try { localStorage.setItem('rocket', JSON.stringify(st)); } catch(e){} };
-
-const $ = id => document.getElementById(id);
-function renderHud(){
-  $('coins').textContent = st.coins;
-  $('tries').textContent = st.free + Math.floor(st.coins / COIN_COST);
+// ---- результат раунда ----
+function rollCrash(){
+  const r=Math.random();
+  if(r<0.24) return 0;                         // 30% от 80% = 24% всех игр
+  if(r<0.80){ return Math.round((0.01+Math.random()*4.99)*100)/100; }   // (0;5], сотые
+  const x=5/(1-0.95*Math.random());            // (5;100], тяжёлый хвост
+  const c=Math.min(100,x);
+  return c<=10?Math.round(c*100)/100:Math.round(c*10)/10;
 }
-renderHud();
+const xAt=t=>Math.exp(K*t)-1;
+const tAt=x=>x===0?0.5:Math.log(x+1)/K;
 
-/* ---- Игра ---- */
-const cv = $('c'), ctx = cv.getContext('2d');
-let W, H, running = false, rocket, rocks, score, last, spawn;
-function resize(){
-  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
-  cv.width = r.width * d; cv.height = r.height * d;
-  ctx.setTransform(d,0,0,d,0,0); W = r.width; H = r.height;
-}
-addEventListener('resize', resize); resize();
+// ---- состояние ----
+let phase='wait', waitEnd=performance.now()+WAIT*1000, t0=0, crashX=0, crashT=0, curX=0;
+let balance=1000, bet=0, cashed=false, history=[];
+let parts=[], boom=[], scale=1, boomAt=0, lastResult=null, shake=0;
 
-function move(e){
-  if (!running) return;
-  const t = e.touches ? e.touches[0] : e;
-  const r = cv.getBoundingClientRect();
-  rocket.tx = Math.max(16, Math.min(W-16, t.clientX - r.left));
+function fmt(x){return x.toFixed(2)+'x'}
+function renderHist(){
+  $('hist').innerHTML=history.map(x=>{
+    const c=x===0?'z':x>=10?'b':x>=2?'w':'';
+    return `<span class="chip ${c}">${fmt(x)}</span>`}).join('');
 }
-cv.addEventListener('touchmove', move, {passive:true});
-cv.addEventListener('touchstart', move, {passive:true});
-cv.addEventListener('mousemove', e => e.buttons && move(e));
+function renderBal(){$('balv').textContent=balance.toFixed(2)}
 
-function start(){
-  rocket = { x:W/2, tx:W/2, y:H-70 };
-  rocks = []; score = 0; spawn = 0; last = performance.now();
-  running = true; $('panel').style.display = 'none';
-  requestAnimationFrame(loop);
+function startFlight(){
+  phase='fly'; t0=performance.now(); crashX=rollCrash(); crashT=tAt(crashX);
+  cashed=false; boom=[]; parts=[]; scale=1; lastResult=null;
+  $('msg').textContent=bet>0?'Забери до взрыва':'Ставка не сделана';
+  refreshBtn();
 }
-function loop(now){
-  if (!running) return;
-  const dt = Math.min(0.05, (now-last)/1000); last = now;
-  score += dt * 10;
-  const speed = 150 + score * 3;
-  spawn -= dt;
-  if (spawn <= 0){ spawn = Math.max(0.28, 0.8 - score/200); rocks.push({x:Math.random()*W, y:-30, r:14+Math.random()*16}); }
-  rocket.x += (rocket.tx - rocket.x) * Math.min(1, dt*12);
-  rocks.forEach(a => a.y += speed*dt);
-  rocks = rocks.filter(a => a.y < H+40);
-  for (const a of rocks){
-    if (Math.hypot(a.x-rocket.x, a.y-rocket.y) < a.r + 12) return over();
+function explode(){
+  phase='wait'; curX=crashX; boomAt=performance.now(); waitEnd=boomAt+WAIT*1000;
+  for(let i=0;i<90;i++){const a=Math.random()*6.283,s=40+Math.random()*320;
+    boom.push({x:0,y:0,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:1,d:.6+Math.random()*1.1,h:Math.random()*50+10})}
+  lastResult=crashX; history.unshift(crashX); if(history.length>40)history.pop(); renderHist();
+  $('mult').textContent=fmt(crashX); $('mult').style.color=crashX===0?'var(--lose)':'var(--text)';
+  $('msg').textContent=bet>0&&!cashed?`Ракета взорвалась. Ставка ${bet} потеряна`:'Ракета взорвалась';
+  if(bet>0&&!cashed) bet=0; else if(cashed) bet=0;
+  refreshBtn();
+}
+
+function refreshBtn(){
+  const b=$('go'); b.className=''; 
+  if(phase==='wait'){ b.textContent=bet>0?`Отменить ставку ${bet}`:'Поставить'; if(bet>0)b.classList.add('cancel'); }
+  else if(bet>0&&!cashed){ b.textContent='Забрать '+(bet*curX).toFixed(2); b.classList.add('cash'); }
+  else { b.textContent=cashed?'Забрано':'Жди следующий раунд'; b.classList.add('off'); }
+}
+$('go').onclick=()=>{
+  if(phase==='wait'){
+    if(bet>0){balance+=bet;bet=0}
+    else{const v=Math.floor(parseFloat($('bet').value)*100)/100;
+      if(!(v>0)||v>balance){$('msg').textContent='Проверь ставку и баланс';return}
+      bet=v;balance-=v}
+    renderBal();refreshBtn();
+  }else if(bet>0&&!cashed){
+    cashed=true; const win=bet*curX; balance+=win; renderBal();
+    $('msg').textContent=`Забрано ${win.toFixed(2)} (${fmt(curX)})`; refreshBtn();
   }
-  draw(); requestAnimationFrame(loop);
-}
-function draw(){
-  ctx.clearRect(0,0,W,H);
-  ctx.fillStyle = '#F2E9DC';
-  rocks.forEach(a => { ctx.beginPath(); ctx.arc(a.x,a.y,a.r,0,7); ctx.fillStyle='#B9A99A'; ctx.fill(); });
-  const x = rocket.x, y = rocket.y;
-  ctx.fillStyle = '#FF6B57'; ctx.beginPath(); ctx.moveTo(x,y-22); ctx.lineTo(x+12,y+14); ctx.lineTo(x-12,y+14); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#7ED6C0'; ctx.beginPath(); ctx.arc(x,y,5,0,7); ctx.fill();
-  ctx.fillStyle = '#FFC857'; ctx.beginPath(); ctx.moveTo(x-6,y+14); ctx.lineTo(x+6,y+14); ctx.lineTo(x,y+26+Math.random()*8); ctx.fill();
-  ctx.fillStyle = '#F2E9DC'; ctx.font = '700 20px system-ui'; ctx.fillText(Math.floor(score), 14, 28);
-}
-function over(){
-  running = false;
-  const s = Math.floor(score);
-  if (s > st.best) st.best = s;
-  save(); renderHud();
-  $('title').textContent = 'Счёт: ' + s;
-  $('sub').textContent = 'Рекорд: ' + st.best;
-  $('play').textContent = 'Ещё раз';
-  $('panel').style.display = 'flex';
-  if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
-}
-
-/* ---- Попытки ---- */
-$('play').onclick = () => {
-  if (st.free > 0) st.free--;
-  else if (st.coins >= COIN_COST) st.coins -= COIN_COST;
-  else { $('msg').textContent = 'Попытки закончились. Купите монеты или вернитесь завтра.'; return; }
-  save(); renderHud(); $('msg').textContent = ''; start();
 };
 
-/* ---- Покупка (заглушка, настоящая оплата Stars подключается на шаге 2) ---- */
-$('buy').onclick = () => {
-  $('msg').textContent = 'Оплата подключается на следующем шаге.';
-};
+// ---- рисование ----
+function view(t,x){return {tm:Math.max(8,t/0.82), xm:Math.max(2.4,x/0.8)}}
+function step(v){for(const s of [.5,1,2,5,10,20,50])if(v/s<=5)return s;return 100}
+function pos(t,v){return [40+(W-60)*t/v.tm, H-34-(H-70)*xAt(t)/v.xm]}
+
+function rocket(sz,lvl,ang){
+  ctx.save();ctx.rotate(ang);ctx.scale(sz,sz);
+  ctx.fillStyle='#e8eaf0';
+  ctx.beginPath();ctx.moveTo(22,0);ctx.quadraticCurveTo(8,-9,-12,-7);ctx.lineTo(-12,7);ctx.quadraticCurveTo(8,9,22,0);ctx.fill();
+  ctx.fillStyle='#b7a3ff';ctx.beginPath();ctx.arc(5,0,3.2,0,6.283);ctx.fill();
+  ctx.fillStyle='#8f97a8';
+  ctx.beginPath();ctx.moveTo(-6,-6);ctx.lineTo(-16,-13);ctx.lineTo(-12,-5);ctx.fill();
+  ctx.beginPath();ctx.moveTo(-6,6);ctx.lineTo(-16,13);ctx.lineTo(-12,5);ctx.fill();
+  // огонь: длина растёт с уровнем
+  const len=[16,30,46,64][lvl]*(0.85+Math.random()*.3), w=[5,7,9,11][lvl];
+  const g=ctx.createLinearGradient(-12,0,-12-len,0);
+  g.addColorStop(0,'#fff6d0');g.addColorStop(.35,'#ffb347');g.addColorStop(1,'rgba(255,60,20,0)');
+  ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(-12,-w);ctx.lineTo(-12-len,0);ctx.lineTo(-12,w);ctx.fill();
+  ctx.restore();
+}
+
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(.05,(now-last)/1000); last=now;
+  let x=curX, t=0;
+  if(phase==='fly'){
+    t=(now-t0)/1000;
+    if(t>=crashT){curX=crashX;explode();x=crashX;t=crashT}
+    else{curX=x=xAt(t);
+      $('mult').textContent=fmt(x);$('mult').style.color='var(--text)';
+      if(bet>0&&!cashed)$('go').textContent='Забрать '+(bet*x).toFixed(2);}
+  }else{
+    t=crashT;
+    const left=Math.max(0,(waitEnd-now)/1000);
+    if(now-boomAt>1800||lastResult===null){ if(lastResult===null)$('mult').textContent=fmt(0);
+      $('msg').textContent=`Старт через ${Math.ceil(left)} с`+(bet>0?` · ставка ${bet}`:'');
+    }
+    if(left<=0){startFlight();}
+  }
+
+  const lvl=x>=50?3:x>=30?2:x>=10?1:0;
+  const target=x>=30?2.1:x>=10?1.55:1; scale+=(target-scale)*Math.min(1,dt*3);
+  shake=phase==='fly'&&x>=50?Math.min(9,2+(x-50)/8):0;
+
+  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  if(shake)ctx.translate((Math.random()-.5)*shake*2,(Math.random()-.5)*shake*2);
+
+  const v=view(phase==='fly'?t:crashT,phase==='fly'?x:crashX);
+  // сетка
+  ctx.font='11px system-ui';ctx.textAlign='left';ctx.lineWidth=1;
+  const s=step(v.xm);
+  for(let g=s;g<v.xm;g+=s){const y=H-34-(H-70)*g/v.xm;
+    ctx.strokeStyle='#1a202b';ctx.beginPath();ctx.moveTo(40,y);ctx.lineTo(W-10,y);ctx.stroke();
+    ctx.fillStyle='#4b5363';ctx.fillText(g+'x',6,y+4)}
+  // след
+  const tEnd=phase==='fly'?t:crashT;
+  if(tEnd>0){ctx.strokeStyle='#3a4458';ctx.lineWidth=2;ctx.beginPath();
+    for(let i=0;i<=100;i++){const p=pos(tEnd*i/100,v);i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1])}ctx.stroke();}
+
+  const p=pos(tEnd,v);
+  if(phase==='fly'){
+    const dxs=(W-60)/v.tm, dys=(H-70)*K*Math.exp(K*t)/v.xm;
+    const ang=-Math.atan2(dys,dxs);
+    // частицы огня
+    const n=[2,4,7,11][lvl];
+    for(let i=0;i<n;i++){const a=ang+Math.PI+(Math.random()-.5)*(.3+lvl*.12),sp=(80+Math.random()*120)*scale;
+      parts.push({x:p[0]-Math.cos(ang)*14*scale,y:p[1]-Math.sin(ang)*-14*scale*-1,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,l:1,d:.35+Math.random()*.4})}
+    ctx.save();ctx.translate(p[0],p[1]);rocket(scale,lvl,ang);ctx.restore();
+  }
+  // частицы
+  ctx.globalCompositeOperation='lighter';
+  parts=parts.filter(q=>(q.l-=dt/q.d)>0);
+  for(const q of parts){q.x+=q.vx*dt;q.y+=q.vy*dt;
+    ctx.fillStyle=`hsla(${20+q.l*25},100%,${45+q.l*20}%,${q.l*.55})`;
+    ctx.beginPath();ctx.arc(q.x,q.y,(1+q.l*3.5)*Math.max(1,scale*.8),0,6.283);ctx.fill()}
+  // взрыв
+  if(phase==='wait'&&boom.length){
+    boom=boom.filter(q=>(q.l-=dt/q.d)>0);
+    for(const q of boom){q.x+=q.vx*dt;q.y+=q.vy*dt;q.vx*=.97;q.vy*=.97;
+      ctx.fillStyle=`hsla(${q.h},100%,${50+q.l*20}%,${q.l})`;
+      ctx.beginPath();ctx.arc(p[0]+q.x,p[1]+q.y,1+q.l*3,0,6.283);ctx.fill()}
+    const age=(now-boomAt)/1000; if(age<.35){ctx.fillStyle=`rgba(255,220,160,${.5*(1-age/.35)})`;
+      ctx.beginPath();ctx.arc(p[0],p[1],20+age*260,0,6.283);ctx.fill()}
+    // результат на линии после взрыва
+    if(age>.25){ctx.globalCompositeOperation='source-over';ctx.globalAlpha=Math.min(1,(age-.25)*3);
+      ctx.fillStyle=crashX===0?'#e5584f':'#e8eaf0';ctx.font='600 15px system-ui';ctx.textAlign='center';
+      ctx.fillText(fmt(crashX),Math.min(W-34,Math.max(34,p[0])),Math.max(18,p[1]-18));ctx.globalAlpha=1}
+  }
+  ctx.globalCompositeOperation='source-over';
+  requestAnimationFrame(frame);
+}
+renderHist();renderBal();refreshBtn();
+$('msg').textContent='Старт через 10 с';
+requestAnimationFrame(frame);
+})();
 </script>
 </body>
 </html>
