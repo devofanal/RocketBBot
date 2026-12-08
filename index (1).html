@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>RocketBot</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--sky:#1B2A49;--ink:#0E1526;--coral:#FF6B57;--mint:#7ED6C0;--sand:#F2E9DC}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--ink);color:var(--sand);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;touch-action:none}
+#app{display:flex;flex-direction:column;height:100%;max-width:480px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px}
+.pill{background:var(--sky);border-radius:999px;padding:8px 14px;font-weight:600}
+#stage{position:relative;flex:1;min-height:0}
+canvas{width:100%;height:100%;display:block;background:linear-gradient(var(--sky),#3A2E4F 70%,#7A3E4A)}
+#panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;background:rgba(14,21,38,.82)}
+#panel h1{margin:0;font-size:34px;line-height:1.1}
+#panel p{margin:0;opacity:.85;max-width:300px}
+button{font:inherit;font-weight:700;border:0;border-radius:14px;padding:14px 22px;min-width:220px;cursor:pointer}
+.go{background:var(--coral);color:#fff}
+.buy{background:var(--mint);color:var(--ink)}
+button:focus-visible{outline:3px solid var(--sand);outline-offset:2px}
+button:disabled{opacity:.5}
+#msg{min-height:20px;font-size:14px;color:var(--mint)}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="pill">Монеты: <span id="coins">0</span></div>
+    <div class="pill">Попытки: <span id="tries">3</span></div>
+  </header>
+  <div id="stage">
+    <canvas id="c"></canvas>
+    <div id="panel">
+      <h1 id="title">Ракета</h1>
+      <p id="sub">Веди ракету пальцем и уворачивайся от астероидов. Чем дольше летишь, тем больше очков.</p>
+      <button class="go" id="play">Играть</button>
+      <button class="buy" id="buy">Купить монеты за ⭐</button>
+      <div id="msg"></div>
+    </div>
+  </div>
+</div>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+/* ---- Состояние. Сейчас хранится в телефоне; на следующем шаге переедет на сервер. ---- */
+const FREE_TRIES = 3, COIN_COST = 10;
+const today = new Date().toISOString().slice(0,10);
+let st = { coins:0, free:FREE_TRIES, day:today, best:0 };
+try { const s = JSON.parse(localStorage.getItem('rocket')); if (s) st = s; } catch(e){}
+if (st.day !== today) { st.day = today; st.free = FREE_TRIES; }
+const save = () => { try { localStorage.setItem('rocket', JSON.stringify(st)); } catch(e){} };
+
+const $ = id => document.getElementById(id);
+function renderHud(){
+  $('coins').textContent = st.coins;
+  $('tries').textContent = st.free + Math.floor(st.coins / COIN_COST);
+}
+renderHud();
+
+/* ---- Игра ---- */
+const cv = $('c'), ctx = cv.getContext('2d');
+let W, H, running = false, rocket, rocks, score, last, spawn;
+function resize(){
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  cv.width = r.width * d; cv.height = r.height * d;
+  ctx.setTransform(d,0,0,d,0,0); W = r.width; H = r.height;
+}
+addEventListener('resize', resize); resize();
+
+function move(e){
+  if (!running) return;
+  const t = e.touches ? e.touches[0] : e;
+  const r = cv.getBoundingClientRect();
+  rocket.tx = Math.max(16, Math.min(W-16, t.clientX - r.left));
+}
+cv.addEventListener('touchmove', move, {passive:true});
+cv.addEventListener('touchstart', move, {passive:true});
+cv.addEventListener('mousemove', e => e.buttons && move(e));
+
+function start(){
+  rocket = { x:W/2, tx:W/2, y:H-70 };
+  rocks = []; score = 0; spawn = 0; last = performance.now();
+  running = true; $('panel').style.display = 'none';
+  requestAnimationFrame(loop);
+}
+function loop(now){
+  if (!running) return;
+  const dt = Math.min(0.05, (now-last)/1000); last = now;
+  score += dt * 10;
+  const speed = 150 + score * 3;
+  spawn -= dt;
+  if (spawn <= 0){ spawn = Math.max(0.28, 0.8 - score/200); rocks.push({x:Math.random()*W, y:-30, r:14+Math.random()*16}); }
+  rocket.x += (rocket.tx - rocket.x) * Math.min(1, dt*12);
+  rocks.forEach(a => a.y += speed*dt);
+  rocks = rocks.filter(a => a.y < H+40);
+  for (const a of rocks){
+    if (Math.hypot(a.x-rocket.x, a.y-rocket.y) < a.r + 12) return over();
+  }
+  draw(); requestAnimationFrame(loop);
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = '#F2E9DC';
+  rocks.forEach(a => { ctx.beginPath(); ctx.arc(a.x,a.y,a.r,0,7); ctx.fillStyle='#B9A99A'; ctx.fill(); });
+  const x = rocket.x, y = rocket.y;
+  ctx.fillStyle = '#FF6B57'; ctx.beginPath(); ctx.moveTo(x,y-22); ctx.lineTo(x+12,y+14); ctx.lineTo(x-12,y+14); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#7ED6C0'; ctx.beginPath(); ctx.arc(x,y,5,0,7); ctx.fill();
+  ctx.fillStyle = '#FFC857'; ctx.beginPath(); ctx.moveTo(x-6,y+14); ctx.lineTo(x+6,y+14); ctx.lineTo(x,y+26+Math.random()*8); ctx.fill();
+  ctx.fillStyle = '#F2E9DC'; ctx.font = '700 20px system-ui'; ctx.fillText(Math.floor(score), 14, 28);
+}
+function over(){
+  running = false;
+  const s = Math.floor(score);
+  if (s > st.best) st.best = s;
+  save(); renderHud();
+  $('title').textContent = 'Счёт: ' + s;
+  $('sub').textContent = 'Рекорд: ' + st.best;
+  $('play').textContent = 'Ещё раз';
+  $('panel').style.display = 'flex';
+  if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+}
+
+/* ---- Попытки ---- */
+$('play').onclick = () => {
+  if (st.free > 0) st.free--;
+  else if (st.coins >= COIN_COST) st.coins -= COIN_COST;
+  else { $('msg').textContent = 'Попытки закончились. Купите монеты или вернитесь завтра.'; return; }
+  save(); renderHud(); $('msg').textContent = ''; start();
+};
+
+/* ---- Покупка (заглушка, настоящая оплата Stars подключается на шаге 2) ---- */
+$('buy').onclick = () => {
+  $('msg').textContent = 'Оплата подключается на следующем шаге.';
+};
+</script>
+</body>
+</html>
